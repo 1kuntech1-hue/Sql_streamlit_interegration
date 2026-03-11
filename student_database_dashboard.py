@@ -24,7 +24,7 @@
                 #     ↓
                 # Database (college)
 # ---------------------------------------------------------------
-
+import pandas as pd
 import streamlit as st
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -152,28 +152,70 @@ if Delete.button("Delete"):
     else:
         st.warning("⚠️ This student record is not available.")
 
-#===========Show All Student Records===========#
-st.subheader("All Student Records")
+#===========Select database and table which Records you want to see===========#
+st.subheader("Select database and table which Records you want see")
 
-query = "SELECT * FROM student"
+database, table = st.columns(2)
 
-df = conn.query(query, ttl=0)
+# -------- GET DATABASES -------- #
+db_query = "SHOW DATABASES"
+db_df = conn.query(db_query, ttl=0)
 
-st.dataframe(df)
+databases = db_df.iloc[:,0].tolist()
 
-#==========Datatbase Stataricstics=============#
-st.subheader("Database Statistics")
+# find index of default database
+default_db_index = databases.index("railway") if "railway" in databases else 0
 
-total_query = "SELECT COUNT(*) AS total_students FROM student"
-avg_query = "SELECT AVG(marks) AS avg_marks FROM student"
+database_content = database.selectbox(
+    "Select Database",
+    databases,
+    index=default_db_index
+)
+# -------- GET TABLES FROM SELECTED DATABASE -------- #
 
-total_df = conn.query(total_query, ttl=0)
-avg_df = conn.query(avg_query, ttl=0)
+table_query = f"""
+SELECT table_name 
+FROM information_schema.tables
+WHERE table_schema = '{database_content}'
+"""
 
-col1, col2 = st.columns(2)
+table_df = conn.query(table_query, ttl=0)
 
-col1.metric("Total Students", int(total_df["total_students"][0]))
-col2.metric("Average Marks", round(avg_df["avg_marks"][0],2))
+tables = table_df.iloc[:,0].tolist()
+
+# find index of default table
+default_table_index = tables.index("student") if "student" in tables else 0
+
+table_content = table.selectbox(
+    "Select Table",
+    tables,
+    index=default_table_index
+)
+
+# -------- SHOW TABLE DATA -------- #
+
+if table_content:
+
+    
+    query = f"SELECT * FROM {database_content}.{table_content}"
+
+    df = conn.query(query, ttl=0)
+
+    st.dataframe(df)
+
+# -------- Student Statistics -------- #
+
+if table_content == "student" and "marks" in df.columns:
+
+    st.subheader("Database Statistics")
+
+    col1, col2 = st.columns(2)
+
+    total_students = len(df)
+    avg_marks = df["marks"].mean()
+
+    col1.metric("Total Students", total_students)
+    col2.metric("Average Marks", round(avg_marks, 2))
 
 #========SQL Query Console========#
 # Final Flow of the SQL Console
@@ -213,19 +255,62 @@ if st.button("Execute SQL"):
             if q == "":
                 continue
             
-            # Check if Query is SELECT
-            if q.lower().startswith("select"): # converts text to lowercase
-                
-                # Run SELECTED Query and Display Results
-                df = conn.query(q, ttl=0)
+            result = conn.session.execute(text(q))
+            if result.returns_rows:
+
+                rows = result.fetchall()
+                columns = result.keys()
+
+                df = pd.DataFrame(rows, columns=columns)
+
                 st.dataframe(df)
 
             else:
-                with conn.session as session:
-                    session.execute(text(q))
-                    session.commit()
-
+                conn.session.commit()
                 st.success(f"Executed: {q}")
 
     except Exception as e:
         st.error(f"Error: {e}")
+
+#========Sidebar Database Info===========#
+
+#========Show All database=========#
+st.sidebar.title("Database Info")
+
+database = conn.session.execute(text("SHOW DATABASES"))
+if database.returns_rows:
+
+    rows = database.fetchall()
+    columns = database.keys()
+
+    df = pd.DataFrame(rows, columns=columns)
+
+# Show database name
+st.sidebar.write(df)
+
+#===========This Database and Table used=========# 
+st.sidebar.subheader("This Database and Table used")
+
+query = (f"""
+     SELECT table_schema AS Database_name,
+            table_name AS Table_name
+     FROM information_schema.tables
+     WHERE table_schema = '{database_content}';
+     """)
+try:
+    with conn.session as session:
+
+        result = session.execute(text(query))
+
+        if result.returns_rows:
+
+            rows = result.fetchall()
+            columns = result.keys()
+
+            df = pd.DataFrame(rows, columns=columns)
+
+            # Show database name
+            st.sidebar.write(df)
+
+except Exception as e:
+    st.sidebar.error(e)
